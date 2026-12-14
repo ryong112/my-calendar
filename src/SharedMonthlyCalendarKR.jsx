@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { formatInputTime, isCompleteTime, parseDirectTime } from "./directTime";
 import { db, watchAuth, signIn, signOutUser, getAuthErrorMessage, finishRedirectSignIn } from "./firebase";
 import { addDoc, collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
 import { getHolidayPreset } from "@hyunbinseo/holidays-kr";
@@ -117,6 +118,7 @@ export default function SharedMonthlyCalendarKR() {
   const save = async (formEvent) => {
     formEvent.preventDefault();
     if (!draft.title.trim() || draft.endDateKey < draft.startDateKey || saving) return;
+    if (draft.startTime === null || draft.endTime === null) return;
     setSaving(true);
     try {
       const { id, ...fields } = draft;
@@ -193,22 +195,82 @@ function Day({ date, holidayNames, events, faded, today, selected, select, add }
 }
 function Event({ event, admin, edit, remove, changeStatus }) { const group = getGroup(event.group); const type = getEventType(event.eventType); const priority = getPriority(event.priority); const status = getStatus(event.status); const recent = recentLabel(event); return <article className={`overflow-hidden rounded-xl border shadow-sm ${event.status === "cancelled" ? "opacity-65" : ""} ${event.priority === "urgent" ? "border-red-300" : event.priority === "important" ? "border-amber-300" : "border-slate-200"}`}><div className="h-1" style={{ backgroundColor: event.priority === "urgent" ? "#dc2626" : event.priority === "important" ? "#f59e0b" : group.color }} /><div className="p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0 flex-1"><div className="flex flex-wrap gap-1"><span className="rounded-full px-2 py-0.5 text-[10px] font-black" style={{ color: group.color, backgroundColor: group.tint }}>{group.name}</span><span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black text-slate-600">{type.icon} {type.name}</span><StatusBadge status={status} />{recent && <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[9px] font-black text-white">{recent}</span>}{priority.id !== "normal" && <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${priority.id === "urgent" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}>{priority.icon} {priority.name}</span>}</div><h3 className={`mt-1.5 truncate text-[15px] font-black ${event.status === "cancelled" ? "line-through" : ""}`} title={event.title}>{event.title}</h3></div>{admin && <div className="flex shrink-0 gap-2"><button className="text-xs font-bold text-blue-600 hover:text-blue-800" onClick={edit}>수정</button><button className="text-xs text-slate-400 hover:text-red-600" onClick={remove}>삭제</button></div>}</div><p className="mt-1.5 truncate text-xs font-semibold text-slate-600">📅 {formatRange(event.startDateKey, event.endDateKey)}{event.startTime && ` · ⏱ ${formatKoreanTime(event.startTime)}${event.endTime ? `–${formatKoreanTime(event.endTime)}` : ""}`}{event.location && ` · 📍 ${event.location}`}</p>{event.body && <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap border-t pt-1.5 text-xs leading-4 text-slate-600">{event.body}</p>}{admin && <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2"><span className="mr-1 text-[10px] font-bold text-slate-400">상태</span>{STATUSES.map((item) => <button key={item.id} className={`rounded-lg px-2 py-1 text-[10px] font-black ring-1 ${event.status === item.id ? item.className : "bg-white text-slate-500 ring-slate-200"}`} onClick={() => changeStatus(item.id)}>{item.name}</button>)}</div>}</div></article>; }
 function MonthItem({ event, select }) { const group = getGroup(event.group); const type = getEventType(event.eventType); const priority = getPriority(event.priority); const status = getStatus(event.status); const recent = recentLabel(event); return <button className={`flex w-full gap-2 rounded-xl border border-slate-100 p-3 text-left hover:bg-slate-50 ${event.status === "cancelled" ? "opacity-55" : ""}`} onClick={select}><div className="w-8 text-center"><b className="text-xl">{event.date.getDate()}</b><p className="text-[10px] text-slate-400">{weekday(event.date)}</p></div><div className="min-w-0 flex-1"><p className={`truncate text-[15px] font-black text-slate-900 ${event.status === "cancelled" ? "line-through" : ""}`}>{priority.icon && <span className={event.priority === "urgent" ? "mr-1 text-red-600" : "mr-1 text-amber-500"}>{priority.icon}</span>}{event.title}</p><p className="mt-1 truncate text-[11px] font-semibold text-slate-500"><i className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: group.color }} />{group.name} · {type.icon} {type.name}{event.startTime && ` · ${formatKoreanTime(event.startTime)}`}</p></div><div className="flex shrink-0 flex-col items-end gap-1"><StatusBadge status={status} />{recent && <span className="text-[9px] font-black text-blue-600">{recent}</span>}</div></button>; }
-function EventForm({ draft, setDraft, saving, close, save }) { const change = (key, value) => setDraft((old) => ({ ...old, [key]: value })); const invalidRange = draft.endDateKey < draft.startDateKey; return <div className="fixed inset-0 z-50 flex items-center justify-center p-4"><button className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={close} /><form className="relative max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6" onSubmit={save}><div className="mb-4 flex justify-between"><div><p className="text-sm font-bold text-blue-600">{draft.id ? "등록된 일정 변경" : "새로운 공유 일정"}</p><h2 className="text-2xl font-black">{draft.id ? "일정 수정" : "일정 등록"}</h2></div><button type="button" className="icon-button" onClick={close}>×</button></div><div className="space-y-4"><fieldset><legend className="form-label">구분 *</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{GROUPS.map((group) => <button key={group.id} type="button" onClick={() => change("group", group.id)} className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${draft.group === group.id ? "border-slate-900 ring-1 ring-slate-900" : "border-slate-200"}`}><i className="h-3 w-3 rounded-full" style={{ backgroundColor: group.color }} />{group.name}</button>)}</div></fieldset><div className="grid grid-cols-2 gap-4"><fieldset><legend className="form-label">카테고리 *</legend><div className="grid grid-cols-2 gap-1.5">{EVENT_TYPES.map((type) => <button key={type.id} type="button" onClick={() => change("eventType", type.id)} className={`rounded-lg border px-2 py-1.5 text-xs font-bold ${draft.eventType === type.id ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200"}`}>{type.icon} {type.name}</button>)}</div></fieldset><fieldset><legend className="form-label">중요도 *</legend><div className="space-y-1.5">{PRIORITIES.map((priority) => <button key={priority.id} type="button" onClick={() => change("priority", priority.id)} className={`block w-full rounded-lg border px-2 py-1.5 text-xs font-bold ${draft.priority === priority.id ? priority.id === "urgent" ? "border-red-500 bg-red-50 text-red-700" : priority.id === "important" ? "border-amber-500 bg-amber-50 text-amber-700" : "border-slate-700 bg-slate-100" : "border-slate-200"}`}>{priority.icon} {priority.name}</button>)}</div></fieldset></div><fieldset><legend className="form-label">일정 상태 *</legend><div className="grid grid-cols-4 gap-2">{STATUSES.map((status) => <button key={status.id} type="button" onClick={() => change("status", status.id)} className={`rounded-lg px-2 py-2 text-xs font-black ring-1 ${draft.status === status.id ? status.className : "bg-white text-slate-500 ring-slate-200"}`}>{status.name}</button>)}</div></fieldset><div className="grid grid-cols-2 gap-4"><Input label="시작일 *" type="date" value={draft.startDateKey} change={(value) => { change("startDateKey", value); if (value > draft.endDateKey) change("endDateKey", value); }} required /><Input label="종료일 *" type="date" min={draft.startDateKey} value={draft.endDateKey} change={(value) => change("endDateKey", value)} required /></div>{invalidRange && <p className="text-sm font-bold text-red-600">종료일은 시작일보다 빠를 수 없습니다.</p>}<Input label="장소" value={draft.location} change={(value) => change("location", value)} placeholder="예: 본관 회의실" /><div className="grid grid-cols-2 gap-4"><Input label="시작 시간" type="time" value={draft.startTime} change={(value) => change("startTime", value)} /><Input label="종료 시간" type="time" value={draft.endTime} change={(value) => change("endTime", value)} /></div><Input label="일정 제목 *" value={draft.title} change={(value) => change("title", value)} placeholder="예: 지역센터 운영회의" required /><label><span className="form-label">상세 내용</span><textarea className="form-input min-h-24" value={draft.body} onChange={(e) => change("body", e.target.value)} placeholder="참석자, 준비사항 등을 입력하세요." /></label></div><div className="mt-5 flex justify-end gap-2 border-t pt-4"><button type="button" className="button-secondary" onClick={close}>취소</button><button className="button-primary" disabled={saving || !draft.title.trim() || invalidRange}>{saving ? "저장 중…" : draft.id ? "수정 완료" : "일정 저장"}</button></div></form></div>; }
+function EventForm({ draft, setDraft, saving, close, save }) { const change = (key, value) => setDraft((old) => ({ ...old, [key]: value })); const invalidRange = draft.endDateKey < draft.startDateKey; return <div className="fixed inset-0 z-50 flex items-center justify-center p-4"><button className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={close} /><form className="relative max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6" onSubmit={save}><div className="mb-4 flex justify-between"><div><p className="text-sm font-bold text-blue-600">{draft.id ? "등록된 일정 변경" : "새로운 공유 일정"}</p><h2 className="text-2xl font-black">{draft.id ? "일정 수정" : "일정 등록"}</h2></div><button type="button" className="icon-button" onClick={close}>×</button></div><div className="space-y-4"><fieldset><legend className="form-label">구분 *</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{GROUPS.map((group) => <button key={group.id} type="button" onClick={() => change("group", group.id)} className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${draft.group === group.id ? "border-slate-900 ring-1 ring-slate-900" : "border-slate-200"}`}><i className="h-3 w-3 rounded-full" style={{ backgroundColor: group.color }} />{group.name}</button>)}</div></fieldset><div className="grid grid-cols-2 gap-4"><fieldset><legend className="form-label">카테고리 *</legend><div className="grid grid-cols-2 gap-1.5">{EVENT_TYPES.map((type) => <button key={type.id} type="button" onClick={() => change("eventType", type.id)} className={`rounded-lg border px-2 py-1.5 text-xs font-bold ${draft.eventType === type.id ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200"}`}>{type.icon} {type.name}</button>)}</div></fieldset><fieldset><legend className="form-label">중요도 *</legend><div className="space-y-1.5">{PRIORITIES.map((priority) => <button key={priority.id} type="button" onClick={() => change("priority", priority.id)} className={`block w-full rounded-lg border px-2 py-1.5 text-xs font-bold ${draft.priority === priority.id ? priority.id === "urgent" ? "border-red-500 bg-red-50 text-red-700" : priority.id === "important" ? "border-amber-500 bg-amber-50 text-amber-700" : "border-slate-700 bg-slate-100" : "border-slate-200"}`}>{priority.icon} {priority.name}</button>)}</div></fieldset></div><fieldset><legend className="form-label">일정 상태 *</legend><div className="grid grid-cols-4 gap-2">{STATUSES.map((status) => <button key={status.id} type="button" onClick={() => change("status", status.id)} className={`rounded-lg px-2 py-2 text-xs font-black ring-1 ${draft.status === status.id ? status.className : "bg-white text-slate-500 ring-slate-200"}`}>{status.name}</button>)}</div></fieldset><div className="grid grid-cols-2 gap-4"><Input label="시작일 *" type="date" value={draft.startDateKey} change={(value) => { change("startDateKey", value); if (value > draft.endDateKey) change("endDateKey", value); }} required /><Input label="종료일 *" type="date" min={draft.startDateKey} value={draft.endDateKey} change={(value) => change("endDateKey", value)} required /></div>{invalidRange && <p className="text-sm font-bold text-red-600">종료일은 시작일보다 빠를 수 없습니다.</p>}<Input label="장소" value={draft.location} change={(value) => change("location", value)} placeholder="예: 본관 회의실" /><div className="grid grid-cols-1 gap-3 min-[460px]:grid-cols-2"><Input label="시작 시간" type="time" value={draft.startTime} change={(value) => change("startTime", value)} /><Input label="종료 시간" type="time" value={draft.endTime} change={(value) => change("endTime", value)} /></div><Input label="일정 제목 *" value={draft.title} change={(value) => change("title", value)} placeholder="예: 지역센터 운영회의" required /><label><span className="form-label">상세 내용</span><textarea className="form-input min-h-24" value={draft.body} onChange={(e) => change("body", e.target.value)} placeholder="참석자, 준비사항 등을 입력하세요." /></label></div><div className="mt-5 flex justify-end gap-2 border-t pt-4"><button type="button" className="button-secondary" onClick={close}>취소</button><button className="button-primary" disabled={saving || !draft.title.trim() || invalidRange}>{saving ? "저장 중…" : draft.id ? "수정 완료" : "일정 저장"}</button></div></form></div>; }
 function Input({ label, change, type, value, ...props }) { if (type === "time") return <DirectTimeInput label={label} value={value} change={change} />; return <label><span className="form-label">{label}</span><input className="form-input" type={type} value={value} onChange={(event) => change(event.target.value)} {...props} /></label>; }
-function DirectTimeInput({ label, value, minimumTime, change }) {
-  const [inputValue, setInputValue] = useState(value);
-  const [editing, setEditing] = useState(false);
-  const [timeError, setTimeError] = useState("");
-  useEffect(() => { if (!editing) setInputValue(value); }, [value, editing]);
-  const commit = () => {
-    const parsed = parseDirectTime(inputValue);
-    if (!inputValue.trim()) { setInputValue(""); setEditing(false); setTimeError(""); change(""); return; }
-    if (!parsed) { setInputValue(value); setEditing(false); setTimeError("예: 930 또는 1630"); return; }
-    if (minimumTime && timeMinutes(parsed, 0) <= timeMinutes(minimumTime, 0)) { setInputValue(value); setEditing(false); setTimeError("시작 시간 이후로 입력해 주세요."); return; }
-    setInputValue(parsed); setEditing(false); setTimeError(""); change(parsed);
-  };
-  const period = value && /^\d{2}:\d{2}$/.test(value) ? Number(value.slice(0, 2)) < 12 ? "오전" : "오후" : "";
-  return <label className="block min-w-0"><span className="form-label">{label}</span><span className={`flex min-h-11 items-center rounded-xl border bg-white transition focus-within:ring-2 ${timeError ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-100" : "border-slate-300 focus-within:border-blue-500 focus-within:ring-blue-100"}`}><span className="ml-3 shrink-0 text-blue-500">◷</span><input type="text" inputMode="numeric" value={editing ? inputValue : formatTwelveHourTime(value)} placeholder="예: 1630" aria-label={`${label} 직접 입력`} className="min-w-0 flex-1 bg-transparent px-2 py-2.5 text-sm font-black text-slate-800 outline-none placeholder:text-slate-300" onFocus={(event) => { setInputValue(value); setEditing(true); setTimeError(""); event.currentTarget.select(); }} onChange={(event) => { setInputValue(event.target.value); setTimeError(""); }} onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } if (event.key === "Escape") { setInputValue(value); setEditing(false); setTimeError(""); event.currentTarget.blur(); } }} />{!editing && period && <span className="mr-2 shrink-0 rounded-lg bg-blue-50 px-2 py-1 text-[10px] font-black text-blue-600">{period}</span>}</span>{timeError && <span className="mt-1 block text-[9px] font-bold text-red-500">{timeError}</span>}</label>;
+function DirectTimeInput({ label, value, change }) {
+  const errorId = useId();
+  const originalValue = useRef(value);
+  const [raw, setRaw] = useState(null);
+  const [showError, setShowError] = useState(false);
+  const formatted = raw === null || (value !== null && isCompleteTime(raw));
+  const error = "올바른 시간을 입력하세요. 예) 930, 1630";
+
+  function edit(event) {
+    const input = event.currentTarget;
+    // Keep typing after auto-formatting part of the same entry (e.g. 330 → 3300).
+    // A selection replacement already contains just the new text.
+    let text = input.value;
+    if (formatted && /[오시분]/.test(text)) {
+      const { inputType, data } = event.nativeEvent;
+      if (inputType === "insertText" && data) text = (raw ?? "") + data;
+      else if (inputType === "insertFromPaste" && data) text = data;
+      else if (inputType?.startsWith("delete")) text = "";
+    }
+    const parsed = parseDirectTime(text);
+    input.setCustomValidity(parsed === null ? error : "");
+    setRaw(text);
+    setShowError(parsed === null && text.length >= 4);
+    change(parsed);
+  }
+
+  function handleKey(event) {
+    const input = event.currentTarget;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      input.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      input.blur();
+      input.setCustomValidity("");
+      change(originalValue.current);
+      setRaw(null);
+      setShowError(false);
+    } else if (formatted && !event.ctrlKey && !event.metaKey && !event.altKey &&
+               ((raw === null && /^\d$/.test(event.key)) || event.key === "Backspace" || event.key === "Delete")) {
+      input.select();
+    }
+  }
+
+  return (
+    <label className="block min-w-0">
+      <span className="form-label">{label}</span>
+      <span className={"flex min-h-11 items-center rounded-xl border bg-white focus-within:ring-2 " +
+        (showError ? "border-red-500 focus-within:ring-red-100" : "border-slate-300 focus-within:border-blue-500 focus-within:ring-blue-100")}>
+        <span aria-hidden="true" className="ml-3 shrink-0 text-blue-500">◷</span>
+        <input
+          type="text" inputMode="numeric" autoComplete="off" placeholder="예) 1630"
+          aria-label={label + " 직접 입력"} aria-invalid={showError}
+          aria-describedby={showError ? errorId : undefined}
+          className="min-w-0 flex-1 bg-transparent px-2 py-2.5 text-base! font-bold! tabular-nums text-slate-900 outline-none placeholder:text-slate-400"
+          value={formatted ? formatInputTime(value) : raw}
+          onFocus={(event) => {
+            if (value !== null) originalValue.current = value;
+            event.currentTarget.select();
+          }}
+          onChange={edit}
+          onClick={() => { if (formatted) setRaw(null); }}
+          onKeyDown={handleKey}
+          onInvalid={() => setShowError(true)}
+          onBlur={() => {
+            if (value === null) setShowError(true);
+            else setRaw(null);
+          }}
+        />
+      </span>
+      {showError && <span id={errorId} role="alert" className="mt-1 block text-xs font-bold text-red-600">{error}</span>}
+    </label>
+  );
 }
 function Summary({ color, label, value, note }) { return <div className={`${color} min-w-0 rounded-xl px-2 py-2.5 text-white shadow-md sm:px-4 sm:py-3`}><p className="truncate text-[9px] font-bold opacity-85 sm:text-xs">{label}</p><div className="flex items-end justify-between gap-2"><b className="mt-0.5 block text-lg font-black leading-none sm:text-2xl">{value}</b><span className="hidden max-w-[50%] truncate text-[11px] font-semibold opacity-85 sm:block">{note}</span></div></div>; }
 function FocusSummary({ color, label, event, empty, showDate = false }) { const status = event ? getStatus(event.status) : null; return <div className={`${color} min-w-0 rounded-xl px-2 py-2.5 text-white shadow-md sm:px-4 sm:py-3`}><div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="truncate text-[9px] font-bold opacity-85 sm:text-xs">{label}</p>{event ? <p className={`mt-0.5 truncate text-[13px] font-black leading-tight sm:text-lg ${event.status === "cancelled" ? "line-through opacity-60" : ""}`}>{event.title}</p> : <p className="mt-0.5 truncate text-[13px] font-black leading-tight sm:text-lg">여유 시간</p>}<p className="mt-0.5 hidden truncate text-[10px] font-semibold opacity-85 sm:block">{event ? <>{showDate ? `${shortDate(fromKey(event.startDateKey))} · ` : ""}{event.startTime ? formatKoreanTime(event.startTime) : "종일"}{event.location ? ` · ${event.location}` : ""}</> : empty}</p></div>{event && <span className="hidden shrink-0 rounded-full bg-white/20 px-2 py-1 text-[10px] font-black sm:inline">{status.name}</span>}</div></div>; }
@@ -236,7 +298,6 @@ function uniqueEvents(events) { const unique = new Map(); Object.values(events).
 function findCurrentEvent(items, today) { const now = new Date(); const todayKey = toKey(today); return items.find((item) => { if (item.status === "cancelled" || item.startDateKey > todayKey || item.endDateKey < todayKey) return false; if (item.startDateKey < todayKey || item.endDateKey > todayKey || (!item.startTime && !item.endTime)) return true; const minutes = now.getHours() * 60 + now.getMinutes(); const start = timeMinutes(item.startTime, 0); const end = timeMinutes(item.endTime, 24 * 60); return minutes >= start && minutes <= end; }) || null; }
 function findNextEvent(items, currentId) { const now = new Date(); return items.filter((item) => item.status !== "cancelled" && item.id !== currentId).find((item) => { const end = fromKey(item.endDateKey); end.setHours(23, 59, 59, 999); if (end < now) return false; if (item.startDateKey !== toKey(now) || !item.startTime) return true; return timeMinutes(item.startTime, 0) > now.getHours() * 60 + now.getMinutes(); }) || null; }
 function timeMinutes(value, fallback) { if (!value) return fallback; const [hour, minute] = value.split(":").map(Number); return hour * 60 + minute; }
-function parseDirectTime(input) { const normalized = input.trim().replace(/\s+/g, ""); const colonMatch = normalized.match(/^(\d{1,2}):(\d{1,2})$/); let hour; let minute; if (colonMatch) { hour = Number(colonMatch[1]); minute = Number(colonMatch[2]); } else { const digits = normalized.replace(/\D/g, ""); if (digits.length < 1 || digits.length > 4) return null; if (digits.length <= 2) { hour = Number(digits); minute = 0; } else { hour = Number(digits.slice(0, -2)); minute = Number(digits.slice(-2)); } } if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null; return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`; }
 function formatTwelveHourTime(time) { if (!/^\d{2}:\d{2}$/.test(time || "")) return time || ""; const [hour, minute] = time.split(":").map(Number); return `${hour % 12 || 12}:${String(minute).padStart(2, "0")}`; }
 function formatKoreanTime(time) { if (!/^\d{2}:\d{2}$/.test(time || "")) return time || ""; const hour = Number(time.slice(0, 2)); return `${hour < 12 ? "오전" : "오후"} ${formatTwelveHourTime(time)}`; }
 function weekDates(date) { const sunday = new Date(date); sunday.setDate(date.getDate() - date.getDay()); return Array.from({ length: 7 }, (_, index) => { const day = new Date(sunday); day.setDate(sunday.getDate() + index); return atMidnight(day); }); }
